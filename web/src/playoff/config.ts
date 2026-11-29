@@ -27,7 +27,7 @@ export const formatFor = (season: number): Format => FORMATS[season] ?? { ...FOR
 // The committee is also consistent with itself: about 60% of the gap between its current ranking and this score is
 // still there in its final ranking (88% with one release to go), so each simulated season starts from where the
 // committee has teams today.
-export interface Committee { beta: number[]; carry: (releasesLeft: number) => number; noise: (releasesLeft: number) => number; cliff: { from: number; per: number } }
+export interface Committee { beta: number[]; carry: (releasesLeft: number) => number; noise: (releasesLeft: number) => number; cliff: { from: number; per: number }; titleLoss: number; freshLoss: number }
 export const COMMITTEE: Committee = {
   beta: [1.916, 1.38, -0.906, 1.147, 0.026, 0.3],
   carry: (n) => (n <= 0 ? 1 : n === 1 ? 0.88 : n <= 3 ? 0.62 : 0.56),
@@ -37,5 +37,13 @@ export const COMMITTEE: Committee = {
   // Four losses is a wall, not a slope: in every weekly ranking since 2014 no four-loss team has been in the committee's
   // top 12 (0 of 62 ranked four-loss teams), so the random give-and-take above must not carry one over the line.
   cliff: { from: 4, per: 2.5 },
+  // A loss in a conference title game costs less than a regular-season loss. In the final rankings from 2015 to 2025,
+  // title-game losers ranked in the top 14 fell about two spots on average (38 teams, never more than six), and an idle
+  // team sitting just behind one passed it 34 times in 82. Counting it as a full loss dropped them about twice that far.
+  titleLoss: 0.55,
+  // A loss the committee has not ranked yet costs more than the season-long formula says. Replaying 2014 to 2025, top-12
+  // teams that lost between two rankings fell about 5.0 spots; the formula alone dropped them 3.7 (33 teams). The extra
+  // is that gap, in score units, for each regular-season loss since the last ranking.
+  freshLoss: 0.5,
 };
 export const resume = (b: number[], t: { wab: number; pr: number; l: number; power: boolean }) => b[0] * t.wab + b[1] * (t.pr / 10) + b[2] * t.l + (t.power ? b[3] + b[5] * t.l : 0);

@@ -21,6 +21,7 @@ export interface PTeam {
   bub: number;             // a bubble team's chance to beat this team on a neutral field
   cfp: number | null;      // the committee's latest ranking
   anchor: number;          // how far the committee has this team from where its resume alone would put it
+  fresh: number;           // losses since the committee last ranked
   ourRank: number;
 }
 export interface PGame {
@@ -94,13 +95,13 @@ export function simulate(pack: Pack, o: Opts): Result {
   const loseW = mine.map((i) => { const g = games[i]; const pw = g.h === o.force!.team ? pk[i] : 1 - pk[i]; return (1 - pw) / Math.max(1e-6, pw); });
   const loseTot = loseW.reduce((a, b) => a + b, 0);
 
-  const w = new Float32Array(T), l = new Float32Array(T), cw = new Float32Array(T), cl = new Float32Array(T), wab = new Float32Array(T), score = new Float32Array(T);
+  const w = new Float32Array(T), l = new Float32Array(T), cw = new Float32Array(T), cl = new Float32Array(T), wab = new Float32Array(T), score = new Float32Array(T), fresh = new Float32Array(T);
   const res = new Uint8Array(G), champ = new Int16Array(confs.length), pair = new Int16Array(confs.length * 2), order = new Int16Array(T), isAuto = new Uint8Array(T), field = new Int16Array(size);
   const bOrder = bracketOrder(F.byes * 2);
   let done = 0, tries = 0; const maxTries = N * 12;
   while (done < N && tries < maxTries) {
     const r = rng((o.seed ?? 20261) + tries * 7919); tries++;
-    for (let i = 0; i < T; i++) { const t = teams[i]; w[i] = t.w; l[i] = t.l; cw[i] = t.cw; cl[i] = t.cl; wab[i] = t.wab; }
+    for (let i = 0; i < T; i++) { const t = teams[i]; w[i] = t.w; l[i] = t.l; cw[i] = t.cw; cl[i] = t.cl; wab[i] = t.wab; fresh[i] = t.fresh ?? 0; }
     let loser = -1;
     if (o.force?.mode === 'loseone' && mine.length) { let x = r() * loseTot; loser = mine[mine.length - 1]; for (let j = 0; j < mine.length; j++) { x -= loseW[j]; if (x <= 0) { loser = mine[j]; break; } } } else if (o.force) r();
     // Regular season.
@@ -109,8 +110,8 @@ export function simulate(pack: Pack, o: Opts): Result {
       let hw = lock[i] >= 0 ? lock[i] === g.h : u < pk[i];
       if (o.force && (g.h === o.force.team || g.a === o.force.team) && lock[i] < 0) { const win = o.force.mode === 'winout' || i !== loser; hw = (g.h === o.force.team) === win; }
       res[i] = hw ? 1 : 0;
-      if (g.h >= 0) { if (hw) w[g.h]++; else l[g.h]++; wab[g.h] += (hw ? 1 : 0) - g.bubH; if (g.conf) { if (hw) cw[g.h]++; else cl[g.h]++; } }
-      if (g.a >= 0) { if (hw) l[g.a]++; else w[g.a]++; wab[g.a] += (hw ? 0 : 1) - g.bubA; if (g.conf) { if (hw) cl[g.a]++; else cw[g.a]++; } }
+      if (g.h >= 0) { if (hw) w[g.h]++; else { l[g.h]++; fresh[g.h]++; } wab[g.h] += (hw ? 1 : 0) - g.bubH; if (g.conf) { if (hw) cw[g.h]++; else cl[g.h]++; } }
+      if (g.a >= 0) { if (hw) { l[g.a]++; fresh[g.a]++; } else w[g.a]++; wab[g.a] += (hw ? 0 : 1) - g.bubA; if (g.conf) { if (hw) cl[g.a]++; else cw[g.a]++; } }
     }
     // Conference title games: the two best conference records, with ties settled by the league's own published order.
     let ok = true;
@@ -130,7 +131,7 @@ export function simulate(pack: Pack, o: Opts): Result {
       if (tLock[c] >= 0 && a !== tLock[c] && b !== tLock[c]) { ok = false; break; }
       const aw = forced >= 0 ? forced === a : u < neutralP(a, b);
       const win = aw ? a : b, lose = aw ? b : a;
-      w[win]++; l[lose]++; wab[win] += 1 - teams[lose].bub; wab[lose] -= teams[win].bub; champ[c] = win;
+      w[win]++; l[lose] += C.titleLoss; wab[win] += 1 - teams[lose].bub; wab[lose] -= C.titleLoss * teams[win].bub; champ[c] = win;
       pair[2 * c] = a; pair[2 * c + 1] = b;
     }
     if (!ok) continue;   // a picked champion didn't reach its title game in this run: not part of the scenario
@@ -139,7 +140,7 @@ export function simulate(pack: Pack, o: Opts): Result {
     for (let i = 0; i < T; i++) {
       const t = teams[i]; const u1 = r(), u2 = r();
       const z = sig ? Math.sqrt(-2 * Math.log(Math.max(1e-12, u1))) * Math.cos(6.283185307 * u2) : 0;
-      score[i] = beta[0] * wab[i] + beta[1] * (t.pr / 10) + beta[2] * l[i] + (t.power ? beta[3] + beta[5] * l[i] : 0) + lam * t.anchor + sig * z - (l[i] >= cliff.from ? cliff.per * (l[i] - cliff.from + 1) : 0);
+      score[i] = beta[0] * wab[i] + beta[1] * (t.pr / 10) + beta[2] * l[i] + (t.power ? beta[3] + beta[5] * l[i] : 0) + lam * t.anchor + sig * z - C.freshLoss * fresh[i] - (l[i] >= cliff.from ? cliff.per * (l[i] - cliff.from + 1) : 0);
       order[i] = i;
     }
     for (let c = 0; c < confs.length; c++) if (champ[c] >= 0) score[champ[c]] += beta[4];

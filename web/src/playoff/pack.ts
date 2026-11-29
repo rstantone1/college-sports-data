@@ -34,7 +34,7 @@ export function buildPack(season: number, ratings: Rating[], games: Game[], cfp:
     const nd = r.abbreviation === 'ND';
     return { id: r.team_id, name: r.short_name, abbr: r.abbreviation, logo: r.logo_url, color: r.color, conf: c, power: (c >= 0 && confs[c].power) || nd, nd,
       w: 0, l: 0, cw: 0, cl: 0, wab: 0, pr: predict(r, avg, L, 0, 'cfb').margin, bub: predict(bubble, r, L, 0, 'cfb').aWin,
-      cfp: byTeam.get(r.team_id) ?? byEspn.get(String(r.team_espn_id ?? '')) ?? null, anchor: 0, ourRank: r.rank };
+      cfp: byTeam.get(r.team_id) ?? byEspn.get(String(r.team_espn_id ?? '')) ?? null, anchor: 0, fresh: 0, ourRank: r.rank };
   });
   const liveBy = new Map(live.map((x) => [x.espnId, x]));
   // Resume as of the committee's last ranking, to measure how far they are from our score for each team.
@@ -78,7 +78,8 @@ export function buildPack(season: number, ratings: Rating[], games: Game[], cfp:
     const sc = teams.map((t, i) => resume(COMMITTEE.beta, { wab: atRank[i].wab, pr: t.pr, l: atRank[i].l, power: t.power }));
     const sorted = [...sc].sort((x, y) => y - x); const floor = sorted[Math.min(sorted.length - 1, 29)];
     teams.forEach((t, i) => { t.anchor = t.cfp != null ? sorted[t.cfp - 1] - sc[i] : sc[i] > floor ? floor - sc[i] : 0; });
+    teams.forEach((t, i) => { t.fresh = t.l - atRank[i].l; });   // losses the committee has not ranked yet
   }
   const releasesLeft = cfp ? Math.max(0, Math.round((sel - cfp.date) / (7 * 864e5))) : 99;
-  return { season, teams, games: out, confs, h2h, hca, sd: m.sd, releasesLeft, format: F, committee: cfp ? COMMITTEE : { ...COMMITTEE, carry: () => 0, noise: () => 1.7 } };
+  return { season, teams, games: out, confs, h2h, hca, sd: m.sd, releasesLeft, format: F, committee: cfp ? COMMITTEE : { ...COMMITTEE, carry: () => 0, noise: () => 1.7, freshLoss: 0 } };
 }
