@@ -33,10 +33,11 @@ export interface PGame {
   bubH: number; bubA: number;   // a bubble team's chance to win in the home / away team's place
   live?: { hs: number; as: number; detail: string; p0: number };   // p0: the home team's chance before kickoff
 }
-export interface PConf { name: string; teams: number[]; power: boolean; title: boolean; set?: [number, number] }
+export interface PConf { name: string; teams: number[]; power: boolean; title: boolean; set?: [number, number]; seat?: number }   // seat: one title-game team is announced, the other is not
 export interface Pack {
   season: number; teams: PTeam[]; games: PGame[]; confs: PConf[];
   h2h: Record<string, number>;   // "lowIdx-highIdx" -> winner index, for conference games already played
+  newWins?: [number, number][];   // [winner, loser] for results since the committee last ranked
   hca: number; sd: number;       // home edge in points, spread of results in points
   releasesLeft: number;          // committee rankings still to come, including the final one
   format: Format; committee: Committee;
@@ -98,6 +99,9 @@ export function simulate(pack: Pack, o: Opts): Result {
   const w = new Float32Array(T), l = new Float32Array(T), cw = new Float32Array(T), cl = new Float32Array(T), wab = new Float32Array(T), score = new Float32Array(T), fresh = new Float32Array(T);
   const res = new Uint8Array(G), champ = new Int16Array(confs.length), pair = new Int16Array(confs.length * 2), order = new Int16Array(T), isAuto = new Uint8Array(T), field = new Int16Array(size);
   const bOrder = bracketOrder(F.byes * 2);
+  const beatFixed = new Map<number, number>(), gameOf = new Map<number, number>(); const pk2 = (x: number, y: number) => (x < y ? x * T + y : y * T + x);
+  for (const [wn, ls] of pack.newWins ?? []) beatFixed.set(pk2(wn, ls), wn);
+  games.forEach((g, gi) => { if (g.h >= 0 && g.a >= 0) gameOf.set(pk2(g.h, g.a), gi); });
   let done = 0, tries = 0; const maxTries = N * 12;
   while (done < N && tries < maxTries) {
     const r = rng((o.seed ?? 20261) + tries * 7919); tries++;
@@ -126,6 +130,7 @@ export function simulate(pack: Pack, o: Opts): Result {
         for (let x = 0; x < n; x++) { const i = cf.teams[x]; tb.cw[x] = cw[i]; tb.cl[x] = cl[i]; tb.wins[x] = w[i]; tb.rating[x] = wab[i]; }
         const top = topTwo(tb, tc.steps); a = cf.teams[top.a]; b = cf.teams[top.b];
         howRun[2 * c] = top.howA ? HOW.indexOf(top.howA) : 0; howRun[2 * c + 1] = top.howB ? HOW.indexOf(top.howB) : 0;
+        if (cf.seat != null && a !== cf.seat && b !== cf.seat) { b = a; a = cf.seat; howRun[2 * c + 1] = howRun[2 * c]; howRun[2 * c] = 0; }
       }
       const forced = tLock[c] >= 0 ? tLock[c] : o.force?.mode === 'winout' && (a === o.force.team || b === o.force.team) ? o.force.team : -1;
       if (tLock[c] >= 0 && a !== tLock[c] && b !== tLock[c]) { ok = false; break; }
@@ -145,6 +150,14 @@ export function simulate(pack: Pack, o: Opts): Result {
     }
     for (let c = 0; c < confs.length; c++) if (champ[c] >= 0) score[champ[c]] += beta[4];
     order.sort((x, y) => score[y] - score[x]);
+    // Head-to-head: when two teams sit next to each other and the lower one won their game, the committee usually
+    // puts the winner ahead. Only for results it has not ranked yet; older ones are already in its ranking.
+    for (let q = 0; q < Math.min(T - 1, 30); q++) {
+      const u = order[q], v = order[q + 1]; if (score[u] - score[v] >= C.h2h) continue;
+      const key = pk2(u, v); let win = beatFixed.get(key) ?? -1; const gi = gameOf.get(key); if (gi != null) win = res[gi] ? games[gi].h : games[gi].a;
+      for (let c = 0; c < confs.length; c++) if (champ[c] >= 0 && ((pair[2 * c] === u && pair[2 * c + 1] === v) || (pair[2 * c] === v && pair[2 * c + 1] === u))) win = champ[c];
+      if (win === v) { order[q] = v; order[q + 1] = u; q++; }
+    }
     // The field. Automatic bids first (they're in wherever they're ranked), then the best of the rest.
     isAuto.fill(0);
     let bestOther = -1;

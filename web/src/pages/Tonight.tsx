@@ -47,6 +47,9 @@ export function TonightPage() {
 
   const now = Date.now(); const sl = useMemo(() => slate(rows, now), [rows]);
   const onSlate = new Set(sl.rows.map((g) => g.key));
+  // If the sport we opened on has nothing on tonight, move to one that does, unless the reader picked the tab.
+  const [chose, setChose] = useState(false); const [tried, setTried] = useState<string[]>([]);
+  useEffect(() => { if (!ready || chose || sl.rows.length > 0) return; const next = SPORT_IDS.find((sp) => sp !== sport && !tried.includes(sp)); if (next) { setTried([...tried, sport]); setSport(next); } }, [ready, sl.rows.length, sport, chose]);
   const name = (i: number) => (i >= 0 ? teams[i].name : sport === 'cfb' ? 'an FCS opponent' : 'a lower-division opponent');
   const when = (g: Row) => (g.live ? <span className="tn-live">{g.live.detail}</span> : <span className="muted">{fmtTime(new Date(g.date).toISOString())}</span>);
   const field = FIELD[sport];
@@ -59,7 +62,7 @@ export function TonightPage() {
       <h1>Tonight's games</h1>
       <p className="sub">{sl.label ? `Nothing left tonight. Next up: ${sl.label}.` : 'Every game on tonight, and what each one means for your teams.'}</p>
       <div className="chips" style={{ marginBottom: 14 }}>
-        {SPORT_IDS.map((sp) => <button key={sp} className={`chip ${sport === sp ? 'on' : ''}`} onClick={() => setSport(sp)}>{SPORTS[sp].short}</button>)}
+        {SPORT_IDS.map((sp) => <button key={sp} className={`chip ${sport === sp ? 'on' : ''}`} onClick={() => { setChose(true); setSport(sp); }}>{SPORTS[sp].short}</button>)}
       </div>
       {error ? <ErrorBox msg={error} /> : !ready ? <Loading /> : (
         <>

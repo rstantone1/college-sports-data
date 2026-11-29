@@ -39,6 +39,7 @@ export function buildPack(season: number, ratings: Rating[], games: Game[], cfp:
   const liveBy = new Map(live.map((x) => [x.espnId, x]));
   // Resume as of the committee's last ranking, to measure how far they are from our score for each team.
   const atRank = teams.map(() => ({ wab: 0, l: 0 }));
+  const newWins: [number, number][] = [];   // results the committee has not ranked yet: [winner, loser]
   const h2h: Record<string, number> = {}; const out: PGame[] = [];
   for (const g of [...games].sort((a, b) => +new Date(a.start_time) - +new Date(b.start_time))) {
     const t = +new Date(g.start_time); if (dead(g) || g.season_type === 3 || t > sel) continue;
@@ -46,7 +47,7 @@ export function buildPack(season: number, ratings: Rating[], games: Game[], cfp:
     if (TITLE.test(note) && !isTitle) continue;                       // FCS playoff games and the like
     const h = idx.get(g.home_team_id) ?? -1, a = idx.get(g.away_team_id) ?? -1;
     if (h < 0 && a < 0) continue;
-    if (isTitle) { const c = confFromNote(note, confs); if (c >= 0 && h >= 0 && a >= 0 && !g.completed) { confs[c].set = [h, a]; } if (!g.completed) continue; }
+    if (isTitle) { const c = confFromNote(note, confs); if (c >= 0 && h >= 0 && a >= 0 && !g.completed) { confs[c].set = [h, a]; } else if (c >= 0 && !g.completed && (h >= 0) !== (a >= 0)) { const one = h >= 0 ? h : a; if (teams[one].conf === c) confs[c].seat = one; } if (!g.completed) continue; }
     const lv = liveBy.get(String(g.espn_id));
     const H = h >= 0 ? ratings[h] : null, A = a >= 0 ? ratings[a] : null;
     const site: 1 | 0 = g.neutral_site ? 0 : 1;
@@ -61,6 +62,7 @@ export function buildPack(season: number, ratings: Rating[], games: Game[], cfp:
       if (h >= 0) { const T = teams[h]; if (hw) T.w++; else T.l++; T.wab += (hw ? 1 : 0) - bubH; if (conf) { if (hw) T.cw++; else T.cl++; } if (cfp && t < cfp.date) { atRank[h].wab += (hw ? 1 : 0) - bubH; if (!hw) atRank[h].l++; } }
       if (a >= 0) { const T = teams[a]; if (hw) T.l++; else T.w++; T.wab += (hw ? 0 : 1) - bubA; if (conf) { if (hw) T.cl++; else T.cw++; } if (cfp && t < cfp.date) { atRank[a].wab += (hw ? 0 : 1) - bubA; if (hw) atRank[a].l++; } }
       if (conf) h2h[h < a ? `${h}-${a}` : `${a}-${h}`] = hw ? h : a;
+      if (h >= 0 && a >= 0 && (!cfp || t >= cfp.date)) newWins.push(hw ? [h, a] : [a, h]);
       continue;
     }
     if (t < now - 30 * 3600e3 && !lv) continue;                        // long past with no result: not happening
@@ -81,5 +83,5 @@ export function buildPack(season: number, ratings: Rating[], games: Game[], cfp:
     teams.forEach((t, i) => { t.fresh = t.l - atRank[i].l; });   // losses the committee has not ranked yet
   }
   const releasesLeft = cfp ? Math.max(0, Math.round((sel - cfp.date) / (7 * 864e5))) : 99;
-  return { season, teams, games: out, confs, h2h, hca, sd: m.sd, releasesLeft, format: F, committee: cfp ? COMMITTEE : { ...COMMITTEE, carry: () => 0, noise: () => 1.7, freshLoss: 0 } };
+  return { season, teams, games: out, confs, h2h, newWins, hca, sd: m.sd, releasesLeft, format: F, committee: cfp ? COMMITTEE : { ...COMMITTEE, carry: () => 0, noise: () => 1.7, freshLoss: 0 } };
 }

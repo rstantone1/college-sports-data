@@ -67,6 +67,7 @@ export function TeamPage() {
           </div>
           <div className="rankbig">#{me.rank}<small>of {R.data!.length} nationally</small>
             <div className="fovr" style={{ justifyContent: 'flex-end' }}>{(() => { const o = ovr(R.data!, me); return <><span><b>{o.ovr}</b>OVR</span><span><b>{o.off}</b>OFF</span><span><b>{o.def}</b>DEF</span></>; })()}</div>
+            <div style={{ textAlign: 'right', fontSize: 13, opacity: 0.85, marginTop: 4 }}>Overall, offense and defense out of 99. The best in the country is a 99.</div>
           </div>
         </div>
       </section>

@@ -95,7 +95,7 @@ export function SportHub() {
       )}
 
       <section className="hub-sec">
-        <div className="hub-head"><h2>Today</h2><Link to={`${base}/today`}>All {games.length} games ›</Link></div>
+        <div className="hub-head"><h2>Today</h2>{games.length > 0 && <Link to={`${base}/today`}>All {games.length} games ›</Link>}</div>
         {today.loading ? <Loading rows={2} /> : games.length ? (
           <div className="hscroll">{games.slice(0, 8).map((x) => <div key={x.g.id} className="hcard"><GameCard g={x.g} H={x.H} A={x.A} est={false} pr={x.pr} final={x.final} homeWon={x.final && x.g.home_score! > x.g.away_score!} base={base} /></div>)}</div>
         ) : OPENS[sport] && !inSeason(sport) ? <div className="panel"><b>Off-season.</b> <span className="muted">The next season starts in {OPENS[sport]}. Until then, everything here is last season's final numbers.</span></div> : <p className="muted">No games today. <Link to={`${base}/today`} style={{ color: 'var(--cool)' }}>See the schedule</Link></p>}
@@ -103,7 +103,7 @@ export function SportHub() {
 
       <div className="grid g2e">
         <section className="panel">
-          <div className="hub-head"><h2>Top 25</h2><Link to={`${base}/rankings`}>All {rs.length} ›</Link></div>
+          <div className="hub-head"><h2>Power ratings</h2><Link to={`${base}/rankings`}>Top 25 and all {rs.length} ›</Link></div>
           <table className="tbl">
             <thead><tr><th>#</th><th className="l">Team</th><th title="Overall, video-game style: 99 is the best team in the country">OVR</th><th>Rating</th></tr></thead>
             <tbody>
