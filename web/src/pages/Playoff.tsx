@@ -190,18 +190,45 @@ function Play({ s }: { s: State }) {
 
 function Bracket({ s, base }: { s: State; base: string }) {
   const p = s.pack!, cur = s.cur ?? s.base!, ch = s.chalk; if (!ch) return <Loading rows={6} />;
-  const F = p.format, picks = Object.keys(s.locks).length;
-  const chip = (seed: number) => { const i = ch.seeds[seed - 1]; if (i == null || i < 0) return <span className="po-seed empty">TBD</span>; const t = p.teams[i];
-    return <Link to={`${base}/playoff/${t.id}${location.search}`} className="po-seed"><span className="po-n">{seed}</span><Logo src={t.logo} size={30} /><span className="po-name"><b>{t.name}</b><span className="muted">{ch.auto[seed - 1] ? `${p.confs[t.conf]?.name ?? ''} champion · ` : ''}{pct(cur.make[i])} to get in</span></span></Link>; };
+  const F = p.format, picks = Object.keys(s.locks).length, B = F.byes, slots = B * 2;
+  // Bracket positions: 1 v 8, 4 v 5, 2 v 7, 3 v 6 and so on. A seed past the byes is a first-round host.
+  let order = [1]; while (order.length < slots) { const m = order.length * 2 + 1; order = order.flatMap((x) => [x, m - x]); }
+  const team = (seed: number) => { const i = ch.seeds[seed - 1]; return i == null || i < 0 ? null : { i, seed }; };
+  type Side = { i: number; seed: number } | null;
+  const better = (a: Side, b: Side, hostA = false): Side => (!a ? b : !b ? a : p.teams[a.i].pr + (hostA ? p.hca : 0) >= p.teams[b.i].pr ? a : b);
+  const first = order.map((sd) => (sd > B ? { a: team(sd), b: team(F.size + B + 1 - sd) } : null));
+  const rounds: { a: Side; b: Side; w: Side }[][] = [];
+  let sides: Side[] = order.map((sd, k) => (sd > B ? better(first[k]!.a, first[k]!.b, true) : team(sd)));
+  while (sides.length > 1) { const r = []; for (let k = 0; k < sides.length; k += 2) r.push({ a: sides[k], b: sides[k + 1], w: better(sides[k], sides[k + 1]) }); rounds.push(r); sides = r.map((m) => m.w); }
+  const champion = sides[0];
+  const names = rounds.length === 3 ? ['Quarterfinals', 'Semifinals', 'National championship'] : rounds.map((_, k) => (k === rounds.length - 1 ? 'National championship' : k === rounds.length - 2 ? 'Semifinals' : k === rounds.length - 3 ? 'Quarterfinals' : `Round ${k + 2}`));
+  const row = (t: Side, win: boolean, chance: (i: number) => number, note?: string) => t == null ? <span className="br-team tbd">To be decided</span> : (
+    <Link to={`${base}/playoff/${p.teams[t.i].id}${location.search}`} className={`br-team ${win ? 'win' : ''}`} style={{ ['--tc' as any]: p.teams[t.i].color ? `#${String(p.teams[t.i].color).replace('#', '')}` : 'var(--rule)' }}>
+      <span className="br-seed">{t.seed}</span><Logo src={p.teams[t.i].logo} size={26} /><b>{p.teams[t.i].name}</b><span className="br-pct">{note ?? pct(chance(t.i))}</span>
+    </Link>);
   const inField = new Set(ch.seeds); const out = p.teams.map((_, i) => i).filter((i) => !inField.has(i)).sort((a, b) => cur.make[b] - cur.make[a]).slice(0, 4);
   return (
     <div>
-      <p className="muted po-hint">{picks ? 'Your picks, with the favorite winning every game you left alone.' : 'The bracket if the favorite wins every game from here.'} Seeds follow the committee's ranking; the top {F.byes} sit out the first round.</p>
-      <h3>First-round byes</h3>
-      <div className="po-bracket">{Array.from({ length: F.byes }, (_, j) => <div key={j} className="po-match">{chip(j + 1)}</div>)}</div>
-      <h3 style={{ marginTop: 18 }}>First round, on campus</h3>
-      <div className="po-bracket">{Array.from({ length: F.byes }, (_, j) => { const hi = F.byes + 1 + j, lo = F.size - j; return <div key={j} className="po-match">{chip(hi)}<span className="po-at">hosts</span>{chip(lo)}<span className="muted sm">Winner plays the No. {F.byes - j} seed</span></div>; })}</div>
-      <h3 style={{ marginTop: 18 }}>First teams out</h3>
+      <p className="muted po-hint">{picks ? 'Your picks, with the favorite winning every game you left alone.' : 'The bracket if the favorite wins every game from here.'} The number beside each team is its chance to reach that round. Swipe sideways to follow it to the title.</p>
+      <div className="br-scroll">
+        <div className="br">
+          <div className="br-col">
+            <h3>First round, on campus</h3>
+            <div className="br-cells">{first.map((m, k) => <div key={k} className={`br-cell ${m ? 'line' : ''}`}>{m ? <div className="br-m">{row(m.a, better(m.a, m.b, true) === m.a, (i) => cur.make[i])}{row(m.b, better(m.a, m.b, true) === m.b, (i) => cur.make[i])}</div> : <span className="br-bye muted sm">No. {order[k]} seed sits this round out</span>}</div>)}</div>
+          </div>
+          {rounds.map((r, n) => (
+            <div key={n} className={`br-col ${n > 0 ? 'in' : 'in1'} ${n < rounds.length - 1 ? 'merge' : ''}`}>
+              <h3>{names[n]}</h3>
+              <div className="br-cells">{r.map((m, k) => <div key={k} className="br-cell"><div className="br-m">{row(m.a, m.w === m.a, (i) => cur.reach[n][i])}{row(m.b, m.w === m.b, (i) => cur.reach[n][i])}</div></div>)}</div>
+            </div>
+          ))}
+          <div className="br-col in">
+            <h3>Champion</h3>
+            <div className="br-cells"><div className="br-cell"><div className="br-m champ">{row(champion, true, (i) => cur.reach[rounds.length][i])}</div></div></div>
+          </div>
+        </div>
+      </div>
+      <h3 style={{ marginTop: 22 }}>First teams out</h3>
       <div className="po-bracket">{out.map((i) => { const t = p.teams[i]; return <Link key={i} to={`${base}/playoff/${t.id}${location.search}`} className="po-seed"><Logo src={t.logo} size={30} /><span className="po-name"><b>{t.name}</b><span className="muted">{t.w}-{t.l} · {pct(cur.make[i])} to get in</span></span></Link>; })}</div>
     </div>
   );

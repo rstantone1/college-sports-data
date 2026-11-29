@@ -579,3 +579,29 @@ input,select{color-scheme:dark}
 @media(max-width:520px){ .draft-row{grid-template-columns:34px 36px 1fr auto;gap:9px;padding-left:8px} .draft-rk{font-size:24px} .draft-row img{width:36px;height:36px} .draft-who b{font-size:20px} }
 /* team logos sit on a white coin so dark marks (Iowa, Notre Dame) stay readable at night */
 img[src*="teamlogos"]{background:#fff;border-radius:50%;padding:3px;box-sizing:border-box}
+
+/* the bracket */
+.br-scroll{overflow-x:auto;margin:0 -16px;padding:0 16px 10px;-webkit-overflow-scrolling:touch}
+.br{display:flex;min-width:max-content}
+.br-col{width:262px;display:flex;flex-direction:column;padding-right:26px}
+.br-col:last-child{padding-right:0;width:236px}
+.br-col h3{font-size:17px;margin:0 0 6px;color:var(--muted);white-space:nowrap}
+.br-cells{flex:1;display:flex;flex-direction:column;min-height:560px}
+.br-cell{flex:1;display:flex;align-items:center;position:relative;padding:6px 0}
+.br-m{width:100%;background:var(--panel);border-radius:12px;overflow:hidden}
+.br-m.champ{outline:2px solid var(--gold)}
+.br-team{display:grid;grid-template-columns:22px 26px 1fr auto;gap:8px;align-items:center;padding:9px 10px 9px 8px;border-left:4px solid var(--tc,var(--rule));min-height:46px;opacity:.62}
+.br-team+.br-team{border-top:1px solid var(--rule)}
+.br-team.win{opacity:1}
+.br-team b{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.br-team.tbd{display:block;color:var(--muted);font-size:14px}
+.br-seed{font-family:var(--display);font-weight:800;font-size:18px;color:var(--gold);text-align:center}
+.br-pct{font-family:var(--display);font-weight:700;font-size:17px}
+.br-bye{padding-left:4px}
+/* connectors: a stub out of each game, joined in pairs where two games feed one */
+.br-cell.line::after,.br-col.in1 .br-cell::after,.br-col.in .br-cell::after{content:"";position:absolute;right:-26px;width:26px;border-top:2px solid var(--rule);top:50%}
+.br-col:last-child .br-cell::after{display:none}
+.br-col.merge .br-cell::after{width:13px;right:-13px}
+.br-col.merge .br-cell:nth-child(odd)::after{height:50%;border-right:2px solid var(--rule)}
+.br-col.merge .br-cell:nth-child(even)::after{top:auto;bottom:50%;height:50%;border-top:0;border-bottom:2px solid var(--rule);border-right:2px solid var(--rule)}
+.br-col.merge+.br-col .br-cell::before{content:"";position:absolute;left:-13px;width:13px;top:50%;border-top:2px solid var(--rule)}
