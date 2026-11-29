@@ -52,6 +52,7 @@ export function HomePage() {
 
   // Pull tonight's games, last night's results and the week's movers out of every live sport.
   const watch: { s: string; key: number; el: JSX.Element; score: number; start: number }[] = [];
+  const topGame = new Map<string, { s: string; season: number; g: Game; H: Rating; A: Rating; pr: ReturnType<typeof predict>; score: number }>();
   let featured: { s: string; season: number; g: Game; H: Rating; A: Rating; pr: ReturnType<typeof predict>; all: Rating[]; score: number } | null = null;
   const upsetWatch: { s: string; season: number; g: Game; fav: Rating; dog: Rating; p: number }[] = [];
   const results: { s: string; season: number; g: Game; winner: Rating; loser: Rating; p: number }[] = [];
@@ -67,6 +68,7 @@ export function HomePage() {
       const q = 1 - (H.rank + A.rank) / (2 * N);
       const score = q * q * (0.6 + 0.4 * (1 - Math.abs(2 * pr.aWin - 1)));
       if (!final && (!featured || score > featured.score)) featured = { s: d.s, season: d.season, g, H, A, pr, all: d.rs, score };
+      if (!final && (!topGame.has(d.s) || score > topGame.get(d.s)!.score)) topGame.set(d.s, { s: d.s, season: d.season, g, H, A, pr, score });
       watch.push({ s: d.s, key: g.id, score, start: new Date(g.start_time).getTime(), el: <GameCard g={g} H={H} A={A} est={false} pr={pr} final={final} homeWon={final && g.home_score! > g.away_score!} base={base} /> });
       const favHome = pr.aWin >= 0.5, fav = favHome ? H : A, dog = favHome ? A : H, pDog = favHome ? 1 - pr.aWin : pr.aWin;
       if (!final && fav.rank <= Math.max(25, N * 0.08) && pDog >= 0.25) upsetWatch.push({ s: d.s, season: d.season, g, fav, dog, p: pDog });
@@ -97,7 +99,7 @@ export function HomePage() {
       </div>
 
       {!follows.length && <p className="hometag">Ratings, win chances and playoff odds for every team in college football, basketball, baseball and softball.</p>}
-      {featured && <Featured f={featured} />}
+      <Marquee games={[...topGame.values()].sort((a, b) => b.score - a.score).slice(0, 3)} upset={upsets[0] ?? null} tops={(data.data ?? []).filter((d) => d.rs[0]).map((d) => ({ s: d.s, season: d.season, r: d.rs[0] }))} loading={data.loading} />
       <Link to="/tonight" className="panel tn-promo"><span><b>Tonight's games</b><span className="muted sm">{follows.length ? 'What every game tonight means for your teams.' : 'Pick a team and see what every game tonight means for them.'}</span></span><span aria-hidden>›</span></Link>
 
       <nav className="sportrow" aria-label="Sports">
@@ -249,34 +251,47 @@ function Movers({ days }: { days: SportDay[] }) {
 
 // The game of the day, presented like a video game matchup screen: both teams in their colors, overall ratings,
 // win chances and the likely score.
-function Featured({ f }: { f: { s: string; season: number; g: Game; H: Rating; A: Rating; pr: ReturnType<typeof predict>; all: Rating[] } }) {
-  const { g, H, A, pr, all } = f;
-  const [ca, cb] = distinctPair(A.color, H.color, H.alt_color);
-  const side = (r: Rating, c: string, p: number, pts: number, label: string) => {
-    const o = ovr(all, r);
-    return (
-      <div className="fside" style={{ background: c, color: onColor(c) }}>
-        <div className="fmeta">{label}</div>
-        {r.logo_url && <img src={r.logo_url} alt="" />}
-        <div className="fname">{r.short_name}</div>
-        <div className="frank">#{r.rank} · {r.conference_short}</div>
-        <div className="fovr"><span><b>{o.ovr}</b>OVR</span><span><b>{o.off}</b>OFF</span><span><b>{o.def}</b>DEF</span></div>
-        <div className="fpct">{pct(p)}</div>
-        <div className="fpts">{Math.round(pts)}</div>
-      </div>
-    );
-  };
+// The first thing on the page: a row of cards to swipe through, one per story across every sport in season.
+type TopGame = { s: string; season: number; g: Game; H: Rating; A: Rating; pr: ReturnType<typeof predict> };
+function Marquee({ games, upset, tops, loading }: { games: TopGame[]; upset: { s: string; season: number; g: Game; winner: Rating; loser: Rating; p: number } | null; tops: { s: string; season: number; r: Rating }[]; loading: boolean }) {
+  if (loading && !games.length && !tops.length) return <div className="mq"><div className="mq-card mq-wait" /><div className="mq-card mq-wait" /></div>;
+  if (!games.length && !upset && !tops.length) return null;
   return (
-    <Link to={`/${f.s}/${f.season}/game/${g.id}`} className="featured">
-      <div className="ftop"><span>Game of the day · {sportMeta(f.s).long}</span><span>{fmtTime(g.start_time)}{g.neutral_site ? ` · neutral ${sportMeta(f.s).venue}` : ''}</span></div>
-      <div className="fbody">
-        {side(A, ca, 1 - pr.aWin, pr.bPts, g.neutral_site ? '' : 'Away')}
-        <div className="fvs">VS</div>
-        {side(H, cb, pr.aWin, pr.aPts, g.neutral_site ? '' : 'Home')}
-      </div>
-      <div className="fbar"><div style={{ width: `${(1 - pr.aWin) * 100}%`, background: ca }} /><div style={{ width: `${pr.aWin * 100}%`, background: cb }} /></div>
-      <div className="fbot">Our pick: <b>{pr.aWin >= 0.5 ? H.short_name : A.short_name}</b> by {Math.max(1, Math.round(Math.abs(pr.margin)))}. Big number is the likely final score.</div>
-    </Link>
+    <div className="mq" aria-label="Today in college sports">
+      {games.map((f) => { const { g, H, A, pr } = f; const [ca, cb] = distinctPair(A.color, H.color, H.alt_color); const pick = pr.aWin >= 0.5 ? H : A;
+        return (
+          <Link key={g.id} to={`/${f.s}/${f.season}/game/${g.id}`} className="mq-card mq-game" style={{ background: cb }}>
+            <span className="mq-wedge" style={{ background: ca }} />
+            <span className="mq-side a" style={{ color: onColor(ca) }}>
+              <span className="mq-label">{sportMeta(f.s).long}, {fmtTime(g.start_time)}</span>
+              {A.logo_url && <img src={A.logo_url} alt="" />}
+              <b>{A.short_name}</b><span className="mq-num">{pct(1 - pr.aWin)}</span>
+            </span>
+            <span className="mq-side h" style={{ color: onColor(cb) }}>
+              <span className="mq-num">{pct(pr.aWin)}</span><b>{H.short_name}</b>
+              {H.logo_url && <img src={H.logo_url} alt="" />}
+              <span className="mq-label">Our pick: {pick.short_name} by {Math.max(1, Math.round(Math.abs(pr.margin)))}</span>
+            </span>
+          </Link>
+        ); })}
+      {upset && (() => { const home = upset.g.home_team_id === upset.winner.team_id; const ws = home ? upset.g.home_score : upset.g.away_score, ls = home ? upset.g.away_score : upset.g.home_score; const c = distinctPair(upset.winner.color, null)[0];
+        return (
+          <Link to={`/${upset.s}/${upset.season}/game/${upset.g.id}`} className="mq-card mq-upset" style={{ ['--tc' as any]: c }}>
+            <span className="mq-label">Last night's biggest surprise, {sportMeta(upset.s).long.toLowerCase()}</span>
+            <span className="mq-score">{upset.winner.logo_url && <img src={upset.winner.logo_url} alt="" />}<b>{upset.winner.short_name} {ws}</b></span>
+            <span className="mq-score dim">{upset.loser.logo_url && <img src={upset.loser.logo_url} alt="" />}<b>{upset.loser.short_name} {ls}</b></span>
+            <span className="mq-foot">We gave {upset.winner.short_name} a {chance(upset.p)} chance.</span>
+          </Link>
+        ); })()}
+      {tops.length > 0 && (
+        <div className="mq-card mq-tops">
+          <span className="mq-label">No. 1 in our ratings right now</span>
+          <span className="mq-toprow">{tops.slice(0, 3).map((t) => (
+            <Link key={t.s} to={`/${t.s}/${t.season}/team/${t.r.team_id}`}>{t.r.logo_url && <img src={t.r.logo_url} alt="" />}<b>{t.r.short_name}</b><span>{sportMeta(t.s).short}</span></Link>
+          ))}</span>
+        </div>
+      )}
+    </div>
   );
 }
 
