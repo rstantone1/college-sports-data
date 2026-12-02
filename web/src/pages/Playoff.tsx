@@ -1,3 +1,4 @@
+import { asRanked } from '../playoff/sim';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useCtx, useFollows } from '../hooks';
@@ -189,8 +190,12 @@ function Play({ s }: { s: State }) {
 // ---- projected bracket ----
 
 function Bracket({ s, base }: { s: State; base: string }) {
-  const p = s.pack!, cur = s.cur ?? s.base!, ch = s.chalk; if (!ch) return <Loading rows={6} />;
-  const F = p.format, picks = Object.keys(s.locks).length, B = F.byes, slots = B * 2;
+  const p = s.pack!, cur = s.cur ?? s.base!; const picks = Object.keys(s.locks).length;
+  const ranked = useMemo(() => asRanked(p), [p]); const [view, setView] = useState<'ranked' | 'proj' | null>(null);
+  const mode = picks || !ranked ? 'proj' : view ?? 'ranked';
+  const ch = mode === 'ranked' ? ranked! : s.chalk; if (!ch) return <Loading rows={6} />;
+  const F = p.format, B = F.byes, slots = B * 2;
+  const when = s.cfpDate ? new Date(s.cfpDate).toLocaleDateString(undefined, { month: 'long', day: 'numeric' }) : '';
   // Bracket positions: 1 v 8, 4 v 5, 2 v 7, 3 v 6 and so on. A seed past the byes is a first-round host.
   let order = [1]; while (order.length < slots) { const m = order.length * 2 + 1; order = order.flatMap((x) => [x, m - x]); }
   const team = (seed: number) => { const i = ch.seeds[seed - 1]; return i == null || i < 0 ? null : { i, seed }; };
@@ -209,7 +214,11 @@ function Bracket({ s, base }: { s: State; base: string }) {
   const inField = new Set(ch.seeds); const out = p.teams.map((_, i) => i).filter((i) => !inField.has(i)).sort((a, b) => cur.make[b] - cur.make[a]).slice(0, 4);
   return (
     <div>
-      <p className="muted po-hint">{picks ? 'Your picks, with the favorite winning every game you left alone.' : 'The bracket if the favorite wins every game from here.'} The number beside each team is its chance to reach that round. Swipe sideways to follow it to the title.</p>
+      {ranked && !picks && <div className="chips" style={{ marginBottom: 10 }}>
+        <button className={`chip ${mode === 'ranked' ? 'on' : ''}`} onClick={() => setView('ranked')}>As the committee has it</button>
+        <button className={`chip ${mode === 'proj' ? 'on' : ''}`} onClick={() => setView('proj')}>If the favorites win</button>
+      </div>}
+      <p className="muted po-hint">{picks ? 'Your picks, with the favorite winning every game you left alone.' : mode === 'ranked' ? `Seeded straight from the committee's ranking${when ? ` of ${when}` : ''}, with the higher-ranked team in each conference title game counted as its champion.` : 'Our projection of the final bracket: the committee\'s ranking, changed only by the conference title games, with the favorite winning each one.'} The number beside each team is its chance to reach that round. Swipe sideways to follow it to the title.</p>
       <div className="br-scroll">
         <div className="br">
           <div className="br-col">

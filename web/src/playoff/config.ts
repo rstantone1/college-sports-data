@@ -30,17 +30,22 @@ export const formatFor = (season: number): Format => FORMATS[season] ?? { ...FOR
 export interface Committee { beta: number[]; carry: (releasesLeft: number) => number; noise: (releasesLeft: number) => number; cliff: { from: number; per: number }; titleLoss: number; freshLoss: number; h2h: number }
 export const COMMITTEE: Committee = {
   beta: [1.916, 1.38, -0.906, 1.147, 0.026, 0.3],
-  carry: (n) => (n <= 0 ? 1 : n === 1 ? 0.88 : n <= 3 ? 0.62 : 0.56),
+  // With one ranking left the committee's own order is the starting point, untouched: across the final weeks of
+  // 2014-2025, two idle teams in its top 16 changed order once in 204 pairs. Only the title games move anyone.
+  carry: (n) => (n <= 1 ? 1 : n <= 3 ? 0.62 : 0.56),
   // Checked by replaying past seasons from 1-4 rankings out: with this much noise, teams we gave 50% a top-12
   // finish got one about half the time, and 99% teams about 96%.
-  noise: (n) => (n <= 0 ? 0.3 : n === 1 ? 0.8 : 1.5),
+  noise: (n) => (n <= 1 ? 0.5 : 1.5),   // with one ranking left this applies only to teams in a title game
   // Four losses is a wall, not a slope: in every weekly ranking since 2014 no four-loss team has been in the committee's
   // top 12 (0 of 62 ranked four-loss teams), so the random give-and-take above must not carry one over the line.
   cliff: { from: 4, per: 2.5 },
   // A loss in a conference title game costs less than a regular-season loss. In the final rankings from 2015 to 2025,
   // title-game losers ranked in the top 14 fell about two spots on average (38 teams, never more than six), and an idle
   // team sitting just behind one passed it 34 times in 82. Counting it as a full loss dropped them about twice that far.
-  titleLoss: 0.55,
+  // Replaying the last week of each season from the committee's order, anything from 0.25 to 0.55 fits equally well (an average miss of 0.8 spots
+  // and 96-98% of the final top 12 right; a full loss: 0.9 spots and 92%). 0.3 also matches how often a loser fell three or
+  // more spots (10 of 38).
+  titleLoss: 0.3,
   // A loss the committee has not ranked yet costs more than the season-long formula says. Replaying 2014 to 2025, top-12
   // teams that lost between two rankings fell about 5.0 spots; the formula alone dropped them 3.7 (33 teams). The extra
   // is that gap, in score units, for each regular-season loss since the last ranking.

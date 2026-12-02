@@ -99,6 +99,7 @@ export function simulate(pack: Pack, o: Opts): Result {
   const w = new Float32Array(T), l = new Float32Array(T), cw = new Float32Array(T), cl = new Float32Array(T), wab = new Float32Array(T), score = new Float32Array(T), fresh = new Float32Array(T);
   const res = new Uint8Array(G), champ = new Int16Array(confs.length), pair = new Int16Array(confs.length * 2), order = new Int16Array(T), isAuto = new Uint8Array(T), field = new Int16Array(size);
   const bOrder = bracketOrder(F.byes * 2);
+  const lastWeek = pack.releasesLeft <= 1 && teams.some((t) => t.cfp != null), playing = new Uint8Array(T);
   const beatFixed = new Map<number, number>(), gameOf = new Map<number, number>(); const pk2 = (x: number, y: number) => (x < y ? x * T + y : y * T + x);
   for (const [wn, ls] of pack.newWins ?? []) beatFixed.set(pk2(wn, ls), wn);
   games.forEach((g, gi) => { if (g.h >= 0 && g.a >= 0) gameOf.set(pk2(g.h, g.a), gi); });
@@ -142,9 +143,10 @@ export function simulate(pack: Pack, o: Opts): Result {
     if (!ok) continue;   // a picked champion didn't reach its title game in this run: not part of the scenario
     for (let c = 0; c < confs.length; c++) if (champ[c] >= 0) { titleGame[pair[2 * c]]++; titleGame[pair[2 * c + 1]]++; if (!confs[c].set) { tgHow[pair[2 * c] * HOW.length + howRun[2 * c]]++; tgHow[pair[2 * c + 1] * HOW.length + howRun[2 * c + 1]]++; } if (pairRun) { pairRun[(done * confs.length + c) * 2] = pair[2 * c]; pairRun[(done * confs.length + c) * 2 + 1] = pair[2 * c + 1]; } }
     // The committee: resume score, pulled toward where they already have the team, plus the noise they've shown.
+    if (lastWeek) { playing.fill(0); for (let c = 0; c < confs.length; c++) if (champ[c] >= 0) { playing[pair[2 * c]] = 1; playing[pair[2 * c + 1]] = 1; } }
     for (let i = 0; i < T; i++) {
       const t = teams[i]; const u1 = r(), u2 = r();
-      const z = sig ? Math.sqrt(-2 * Math.log(Math.max(1e-12, u1))) * Math.cos(6.283185307 * u2) : 0;
+      const z = sig && (!lastWeek || playing[i]) ? Math.sqrt(-2 * Math.log(Math.max(1e-12, u1))) * Math.cos(6.283185307 * u2) : 0;   // in the last week only teams that play can move
       score[i] = beta[0] * wab[i] + beta[1] * (t.pr / 10) + beta[2] * l[i] + (t.power ? beta[3] + beta[5] * l[i] : 0) + lam * t.anchor + sig * z - C.freshLoss * fresh[i] - (l[i] >= cliff.from ? cliff.per * (l[i] - cliff.from + 1) : 0);
       order[i] = i;
     }
@@ -219,4 +221,19 @@ export function chalk(pack: Pack, locks: Locks): Chalk {
   const size = pack.format.size, seeds: number[] = new Array(size).fill(-1), auto: boolean[] = new Array(size).fill(false);
   for (let i = 0; i < pack.teams.length; i++) for (let s = 0; s < size; s++) if (r.seeds[i * size + s] > 0.5) { seeds[s] = i; auto[s] = r.auto[i] > 0.5; }
   return { seeds, auto, champs: pack.confs.map((_, c) => pack.teams.findIndex((_, i) => r.confChamp[i] > 0.5 && pack.teams[i].conf === c)) };
+}
+
+// The field as the committee has it today: its latest ranking, with the better-ranked team in each title game counted
+// as that league's champion. No games played. Teams it has not ranked follow in order of their seasons.
+export function asRanked(pack: Pack): Chalk | null {
+  const { teams, confs, format: F } = pack; if (!teams.some((t) => t.cfp != null)) return null;
+  const C = pack.committee, val = teams.map((t) => C.beta[0] * t.wab + C.beta[1] * (t.pr / 10) + C.beta[2] * t.l + (t.power ? C.beta[3] + C.beta[5] * t.l : 0) + t.anchor);
+  const order = teams.map((_, i) => i).sort((a, b) => (teams[a].cfp ?? 99) - (teams[b].cfp ?? 99) || val[b] - val[a]); const pos = new Map(order.map((i, k) => [i, k]));
+  const champs = confs.map((cf) => { const pool = cf.set ?? cf.teams; if (!cf.title || !pool.length) return -1; return [...pool].sort((a, b) => pos.get(a)! - pos.get(b)!)[0]; });
+  const isAuto = new Set<number>(); let bestOther = -1;
+  confs.forEach((cf, c) => { const ch = champs[c]; if (ch < 0) return; if (cf.power && F.autoPower) isAuto.add(ch); else if (!cf.power && (bestOther < 0 || pos.get(ch)! < pos.get(bestOther)!)) bestOther = ch; });
+  if (!F.autoPower) champs.filter((x) => x >= 0).sort((a, b) => pos.get(a)! - pos.get(b)!).slice(0, F.autoOther).forEach((x) => isAuto.add(x)); else if (bestOther >= 0 && F.autoOther > 0) isAuto.add(bestOther);
+  const seeds: number[] = [], auto: boolean[] = []; let atLarge = F.size - isAuto.size;
+  for (const i of order) { if (seeds.length >= F.size) break; if (isAuto.has(i)) { seeds.push(i); auto.push(true); } else if (atLarge > 0) { seeds.push(i); auto.push(false); atLarge--; } }
+  return { seeds, auto, champs };
 }
