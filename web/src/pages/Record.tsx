@@ -103,7 +103,7 @@ export function RecordPage() {
 function ModelCheck() {
   const r = useAsync(() => restAll<{ sport_id: string; checked_at: string; adopted: boolean; drift: boolean }>('model_reviews?select=sport_id,checked_at,adopted,drift&order=checked_at.desc&limit=30').catch(() => []), []);
   const rows = r.data ?? []; if (!rows.length) return null;
-  const latest = rows[0].checked_at.slice(0, 10), now = rows.filter((x) => x.checked_at.slice(0, 10) === latest);
+  const seen = new Set<string>(); const now = rows.filter((x) => (seen.has(x.sport_id) ? false : (seen.add(x.sport_id), true)));   // the newest check for each sport
   const changed = now.filter((x) => x.adopted).map((x) => sportMeta(x.sport_id).long.toLowerCase()), drift = now.filter((x) => x.drift).map((x) => sportMeta(x.sport_id).long.toLowerCase());
   const lastChange = rows.find((x) => x.adopted);
   return (

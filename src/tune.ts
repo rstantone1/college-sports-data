@@ -140,7 +140,7 @@ async function main() {
 //      The margin of improvement has to be at least 3 standard errors, and at least half a percent in size.
 //   3. They must not be worse at calling win chances (log loss) and must be better in each of the two seasons.
 //   4. One change per sport at most every 28 days.
-// A drift flag is raised, separately, when this season's misses run well above the long-run level.
+// A drift flag is raised, separately, when this season's misses run well above past seasons at the same point.
 const GATE = { z: 3, minGain: 0.005, minGames: 400, coolDays: 28, drift: 1.06 };
 const enc = (p: Params) => JSON.parse(JSON.stringify(p, (_, v) => (v === Infinity ? 'inf' : v)));
 const dec = (o: Record<string, unknown>): Partial<Params> => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v === 'inf' ? Infinity : Number(v)])) as Partial<Params>;
@@ -173,7 +173,8 @@ async function review() {
   else { if (n < GATE.minGames) reasons.push(`only ${n} recent games to judge on`); if (z < GATE.z) reasons.push(`improvement not clear enough (${z.toFixed(1)} standard errors, need ${GATE.z})`); if (gain < GATE.minGain) reasons.push(`improvement too small (${(gain * 100).toFixed(2)}%)`);
     if (sB.logloss > sA.logloss + 1e-4) reasons.push('worse at win chances'); if (perSeason.some((r) => r.games >= 150 && r.current != null && r.candidate != null && r.candidate >= r.current)) reasons.push('not better in both recent seasons'); }
   // Drift: this season against every earlier season, settings in use.
-  const cur = hold[hold.length - 1], thisYear = predsOf(A, cur), earlier = A.res.filter((r) => r.season < cur && r.preds.length).flatMap((r) => r.preds);
+  // Compared over the same weeks of the season: early games always miss by more, so November is judged against past Novembers.
+  const cur = hold[hold.length - 1], thisYear = predsOf(A, cur), upTo = thisYear.reduce((m, q) => Math.max(m, q.week), 0), earlier = A.res.filter((r) => r.season < cur && r.preds.length).flatMap((r) => r.preds).filter((q) => q.week <= upTo);
   const rNow = thisYear.length ? score(thisYear, A.sd).rmse : null, rLong = earlier.length ? score(earlier, A.sd).rmse : null;
   const drift = rNow != null && rLong != null && thisYear.length >= 300 && rNow > rLong * GATE.drift;
   const out = { sport: pack.sport, checkedAt: new Date().toISOString(), trainSeasons: train, judgedOn: hold, current: enc(current), candidate: enc(best), searched: cache.size,
