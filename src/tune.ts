@@ -5,6 +5,11 @@
 //     npx tsx src/tune.ts test --pack=packs/mbb.json.gz --train=2013-2021 --test=2022-2026 [--priorGames=6 --regress=0.5 ...]
 //   tune:   search settings on the training seasons only, then report how the winner does on the test seasons.
 //     npx tsx src/tune.ts tune --pack=packs/mbb.json.gz --train=2013-2021 --test=2022-2026
+//   review: the weekly self-check. Search for better settings on older seasons, then make them beat the settings in use
+//           on the two newest seasons, game for game, by a wide margin. Writes a verdict; changes nothing itself.
+//     npx tsx src/tune.ts review --pack=packs/mbb.json.gz --out=out/mbb-review.json
+//   apply:  read the verdicts, update src/model/tuned.json for any that passed, and log every check to the database.
+//     npx tsx src/tune.ts apply --dir=reviews
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
@@ -128,4 +133,75 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+// ---- The weekly self-check -------------------------------------------------------------------------------------
+// Rules, in order, so a lucky week cannot change the model:
+//   1. New settings are searched only on seasons older than the two newest. They never see the games they are judged on.
+//   2. They must beat the settings in use on those two newest seasons, compared game by game (same games, both models).
+//      The margin of improvement has to be at least 3 standard errors, and at least half a percent in size.
+//   3. They must not be worse at calling win chances (log loss) and must be better in each of the two seasons.
+//   4. One change per sport at most every 28 days.
+// A drift flag is raised, separately, when this season's misses run well above the long-run level.
+const GATE = { z: 3, minGain: 0.005, minGames: 400, coolDays: 28, drift: 1.06 };
+const enc = (p: Params) => JSON.parse(JSON.stringify(p, (_, v) => (v === Infinity ? 'inf' : v)));
+const dec = (o: Record<string, unknown>): Partial<Params> => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v === 'inf' ? Infinity : Number(v)])) as Partial<Params>;
+
+async function review() {
+  const { paramsFor } = await import('./model/params.js');
+  const pack = load(args.pack); const years = pack.seasons.filter((s) => s.games.length).map((s) => s.year).sort((a, b) => a - b);
+  const hold = years.slice(-2), train = years.slice(1, -2).slice(-Number(args.window ?? 7));   // first season only warms the prior
+  const isTrain = (y: number) => train.includes(y), isHold = (y: number) => hold.includes(y);
+  const current = paramsFor(pack.sport);
+  const grid: Record<keyof Params, number[]> = { priorGames: [1, 2, 3, 4, 6, 8, 12, 16], regress: [0.1, 0.2, 0.3, 0.4, 0.5], halfLife: [Infinity, 120, 60, 40], hcaWeight: [2000, 500, 100], cap: [Infinity, 0.8, 0.6, 0.45] };
+  const trainSeasons = pack.seasons.filter((s) => s.year <= Math.max(...train)); const cache = new Map<string, number>();
+  const obj = (p: Params) => { const key = JSON.stringify(enc(p)); if (!cache.has(key)) { const tr = walkForward(pack.model, trainSeasons, p).filter((r) => isTrain(r.season)).flatMap((r) => r.preds); cache.set(key, score(tr, fitSd(tr)).rmse); } return cache.get(key)!; };
+  let best = { ...current }, bestV = obj(best);
+  for (let round = 0; round < 2; round++) { let improved = false; for (const k of Object.keys(grid) as (keyof Params)[]) for (const v of grid[k]) { const cand = { ...best, [k]: v }; const val = obj(cand); if (val < bestV - 1e-4) { best = cand; bestV = val; improved = true; } } if (!improved) break; }
+  const same = JSON.stringify(enc(best)) === JSON.stringify(enc(current));
+
+  // Judge both on the two newest seasons, same games.
+  const run = (p: Params) => { const res = walkForward(pack.model, pack.seasons, p); const tr = res.filter((r) => isTrain(r.season)).flatMap((r) => r.preds); return { sd: fitSd(tr), res }; };
+  const A = run(current), B = same ? A : run(best);
+  const predsOf = (x: typeof A, y?: number) => x.res.filter((r) => (y == null ? isHold(r.season) : r.season === y)).flatMap((r) => r.preds);
+  const a = predsOf(A), bMap = new Map(predsOf(B).map((q) => [q.id, q])); const pairs = a.filter((q) => bMap.has(q.id)).map((q) => [q, bMap.get(q.id)!] as [Pred, Pred]);
+  const d = pairs.map(([x, y]) => (x.actual - x.margin) ** 2 - (y.actual - y.margin) ** 2); const n = d.length, mean = d.reduce((s, v) => s + v, 0) / Math.max(1, n);
+  const se = Math.sqrt(d.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, n - 1) / Math.max(1, n)), z = se > 0 ? mean / se : 0;
+  const sA = score(pairs.map((x) => x[0]), A.sd), sB = score(pairs.map((x) => x[1]), B.sd);
+  const perSeason = hold.map((y) => { const pa = predsOf(A, y), pb = predsOf(B, y); return { season: y, games: pa.length, current: pa.length ? score(pa, A.sd).rmse : null, candidate: pb.length ? score(pb, B.sd).rmse : null }; });
+  const gain = sA.rmse > 0 ? 1 - sB.rmse / sA.rmse : 0;
+  const reasons: string[] = [];
+  if (same) reasons.push('the search found nothing better than the settings in use');
+  else { if (n < GATE.minGames) reasons.push(`only ${n} recent games to judge on`); if (z < GATE.z) reasons.push(`improvement not clear enough (${z.toFixed(1)} standard errors, need ${GATE.z})`); if (gain < GATE.minGain) reasons.push(`improvement too small (${(gain * 100).toFixed(2)}%)`);
+    if (sB.logloss > sA.logloss + 1e-4) reasons.push('worse at win chances'); if (perSeason.some((r) => r.games >= 150 && r.current != null && r.candidate != null && r.candidate >= r.current)) reasons.push('not better in both recent seasons'); }
+  // Drift: this season against every earlier season, settings in use.
+  const cur = hold[hold.length - 1], thisYear = predsOf(A, cur), earlier = A.res.filter((r) => r.season < cur && r.preds.length).flatMap((r) => r.preds);
+  const rNow = thisYear.length ? score(thisYear, A.sd).rmse : null, rLong = earlier.length ? score(earlier, A.sd).rmse : null;
+  const drift = rNow != null && rLong != null && thisYear.length >= 300 && rNow > rLong * GATE.drift;
+  const out = { sport: pack.sport, checkedAt: new Date().toISOString(), trainSeasons: train, judgedOn: hold, current: enc(current), candidate: enc(best), searched: cache.size,
+    judged: { games: n, missCurrent: +sA.rmse.toFixed(3), missCandidate: +sB.rmse.toFixed(3), gainPct: +(gain * 100).toFixed(2), standardErrors: +z.toFixed(2), logLossCurrent: +sA.logloss.toFixed(4), logLossCandidate: +sB.logloss.toFixed(4), winnersCurrent: +sA.acc.toFixed(4), winnersCandidate: +sB.acc.toFixed(4), perSeason },
+    pass: !same && reasons.length === 0, reasons, drift: { flagged: drift, thisSeason: rNow, longRun: rLong, games: thisYear.length } };
+  console.log(JSON.stringify(out, null, 1));
+  if (args.out) { mkdirSync(dirname(args.out), { recursive: true }); writeFileSync(args.out, JSON.stringify(out, null, 1)); }
+}
+
+async function apply() {
+  const { readdirSync, existsSync } = await import('node:fs');
+  const file = new URL('./model/tuned.json', import.meta.url); const tuned: Record<string, { params: Record<string, unknown>; adoptedAt: string; evidence: string }> = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const reviews = readdirSync(args.dir, { recursive: true } as any).map(String).filter((f) => f.endsWith('-review.json')).map((f) => JSON.parse(readFileSync(`${args.dir}/${f}`, 'utf8')));
+  let changed = 0; const rows: any[] = [];
+  for (const r of reviews) {
+    let adopted = false; const reasons: string[] = [...r.reasons];
+    if (r.pass) { const last = tuned[r.sport]?.adoptedAt ? Date.parse(tuned[r.sport].adoptedAt) : 0; if (Date.now() - last < GATE.coolDays * 864e5) reasons.push(`settings changed within the last ${GATE.coolDays} days`); else {
+      tuned[r.sport] = { params: r.candidate, adoptedAt: r.checkedAt, evidence: `Judged on ${r.judged.games} games from ${r.judgedOn.join(' and ')}: miss ${r.judged.missCurrent} -> ${r.judged.missCandidate} (${r.judged.standardErrors} standard errors), log loss ${r.judged.logLossCurrent} -> ${r.judged.logLossCandidate}.` }; adopted = true; changed++; } }
+    console.log(`${r.sport}: ${adopted ? 'ADOPTED ' + JSON.stringify(r.candidate) : 'no change'}${reasons.length ? ' (' + reasons.join('; ') + ')' : ''}${r.drift.flagged ? ' | DRIFT: this season ' + r.drift.thisSeason?.toFixed(2) + ' vs long run ' + r.drift.longRun?.toFixed(2) : ''}`);
+    rows.push({ r, adopted, reasons });
+  }
+  if (changed) writeFileSync(file, JSON.stringify(tuned, null, 1) + '\n');
+  if (process.env.DATABASE_URL && rows.length) { const { q, close } = await import('./db.js');
+    for (const { r, adopted, reasons } of rows) await q(`insert into model_reviews (sport_id, checked_at, adopted, in_use, candidate, judged, reasons, drift) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (sport_id, checked_at) do nothing`, [r.sport, r.checkedAt, adopted, JSON.stringify(r.current), JSON.stringify(r.candidate), JSON.stringify(r.judged), reasons, r.drift.flagged]);
+    await close(); }
+  console.log(changed ? `${changed} sport(s) changed; src/model/tuned.json updated` : 'no settings changed');
+}
+
+if (cmd === 'review') review().catch((e) => { console.error(e); process.exit(1); });
+else if (cmd === 'apply') apply().catch((e) => { console.error(e); process.exit(1); });
+else main().catch((e) => { console.error(e); process.exit(1); });

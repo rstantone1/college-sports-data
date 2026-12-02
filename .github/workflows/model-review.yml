@@ -1,0 +1,71 @@
+name: Weekly model check
+
+# Every Monday: for each sport, look for better model settings on older seasons, then require them to beat the
+# settings in use on the two newest seasons by a wide margin before anything changes. Most weeks nothing changes.
+# Every check is logged to the database; an adopted change is committed to src/model/tuned.json with its evidence.
+on:
+  schedule:
+    - cron: "23 10 * * 1"
+  workflow_dispatch:
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sport: mbb, from: 2016 }
+          - { sport: wbb, from: 2016 }
+          - { sport: cfb, from: 2015 }
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      PG_POOL_MAX: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: mkdir -p out && npx tsx src/tune.ts export --sport=${{ matrix.sport }} --from=${{ matrix.from }} --to=2027 --out=out/${{ matrix.sport }}.json.gz
+      - run: npx tsx src/tune.ts review --pack=out/${{ matrix.sport }}.json.gz --out=reviews/${{ matrix.sport }}-review.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review-${{ matrix.sport }}
+          path: reviews/
+          retention-days: 90
+
+  apply:
+    needs: review
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      PG_POOL_MAX: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          path: reviews
+          pattern: review-*
+          merge-multiple: true
+      - run: npx tsx src/cli.ts migrate
+      - run: npx tsx src/tune.ts apply --dir=reviews | tee apply.txt
+      - name: Commit adopted settings
+        run: |
+          if ! git diff --quiet src/model/tuned.json; then
+            git config user.name "model-check"
+            git config user.email "model-check@users.noreply.github.com"
+            git add src/model/tuned.json
+            git commit -m "Model settings updated by the weekly check" -m "$(cat apply.txt)"
+            git push
+          fi

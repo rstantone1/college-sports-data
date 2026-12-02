@@ -51,6 +51,7 @@ export function RecordPage() {
       </div>
       <Link to="/bets" className="panel" style={{ display: 'block', marginBottom: 14 }}><b>Against the spread</b> <span className="muted sm">Our best bets, recorded before each game and graded after. ›</span></Link>
       {kind === 'replay' && <p className="muted sm">How these ratings would have picked every game in past seasons, using only what was known before each one.</p>}
+      <ModelCheck />
       {kind === 'live' && first && <p className="muted sm">Tracking since {fmtDate(first, { month: 'long', day: 'numeric', year: 'numeric' })}.</p>}
 
       {!scored.length ? (
@@ -95,5 +96,20 @@ export function RecordPage() {
         </>
       )}
     </>
+  );
+}
+
+// The weekly self-check, in one line: when the model last tested itself and whether anything changed.
+function ModelCheck() {
+  const r = useAsync(() => restAll<{ sport_id: string; checked_at: string; adopted: boolean; drift: boolean }>('model_reviews?select=sport_id,checked_at,adopted,drift&order=checked_at.desc&limit=30').catch(() => []), []);
+  const rows = r.data ?? []; if (!rows.length) return null;
+  const latest = rows[0].checked_at.slice(0, 10), now = rows.filter((x) => x.checked_at.slice(0, 10) === latest);
+  const changed = now.filter((x) => x.adopted).map((x) => sportMeta(x.sport_id).long.toLowerCase()), drift = now.filter((x) => x.drift).map((x) => sportMeta(x.sport_id).long.toLowerCase());
+  const lastChange = rows.find((x) => x.adopted);
+  return (
+    <p className="muted sm">
+      The model tests itself every Monday against newer settings and only switches when they are clearly better on recent games. Last check {fmtDate(rows[0].checked_at, { month: 'long', day: 'numeric' })}: {changed.length ? `settings updated for ${changed.join(' and ')}` : 'no change needed'}
+      {!changed.length && lastChange ? ` (last update ${fmtDate(lastChange.checked_at, { month: 'long', day: 'numeric' })})` : ''}.{drift.length ? ` Running below its usual accuracy in ${drift.join(' and ')} this season.` : ''}
+    </p>
   );
 }
