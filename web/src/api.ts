@@ -48,16 +48,20 @@ export async function restFresh<T = any>(path: string, page = 1000): Promise<T[]
   return out;
 }
 
-// Page through results beyond PostgREST's 1000-row cap.
+// Page through results beyond PostgREST's 1000-row cap. After the first full page the rest are asked for six at a
+// time, so a 20-page table takes about four round trips instead of twenty.
 export async function restAll<T = any>(path: string, page = 1000): Promise<T[]> {
-  const out: T[] = [];
-  for (let off = 0; ; off += page) {
-    const sep = path.includes('?') ? '&' : '?';
-    const rows = await rest<T[]>(`${path}${sep}limit=${page}&offset=${off}`);
-    out.push(...rows);
-    if (rows.length < page) break;
+  const sep = path.includes('?') ? '&' : '?';
+  const get = (off: number) => rest<T[]>(`${path}${sep}limit=${page}&offset=${off}`);
+  const out: T[] = await get(0);
+  if (out.length < page) return [...out];
+  const all = [...out];
+  for (let off = page; ; off += page * 6) {
+    const chunk = await Promise.all([0, 1, 2, 3, 4, 5].map((i) => get(off + i * page)));
+    for (const rows of chunk) all.push(...rows);
+    if (chunk.some((rows) => rows.length < page)) break;
   }
-  return out;
+  return all;
 }
 
 export interface Rating {

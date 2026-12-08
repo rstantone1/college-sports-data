@@ -6,6 +6,7 @@ import { Back, Loading, ErrorBox } from '../components/Shell';
 import { ShotChart } from '../components/Charts';
 import { Bars, type BarRow } from '../components/Bars';
 import { percentile } from '../hooks';
+import { ShareButton, type Card } from '../components/ShareCard';
 
 interface AdvRow { player_id: number; team_id: number; gp: number; min: number; ppg: number; rpg: number; apg: number; mpg: number; pts40: number; reb40: number; ast40: number; stl40: number; blk40: number; tov40: number; efg: number; ts: number; tp_pct: number | null; ft_pct: number | null; tpa_rate: number; ftr: number; ast_tov: number | null; usage: number; min_share: number }
 interface RosterRow { team_id: number; season_year: number; jersey: string | null; position: string | null; height_in: number | null; weight_lb: number | null; class_year: string | null; hometown: string | null; home_state: string | null; home_country: string | null }
@@ -94,6 +95,7 @@ export function PlayerPage() {
         </div>
       </section>
 
+      {gp > 0 && cards.length > 0 && <div style={{ margin: '0 0 12px' }}><ShareButton label="Share these numbers" card={(): Card => ({ kind: 'stat', file: p.display_name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), title: p.display_name, logo: team?.logo_url, color, sub: [bio.position, bio.class_year, team?.short_name].filter(Boolean).join(', '), tiles: [...cards.map(([k, v, r]) => ({ label: k, value: v, sub: r })), ...(sport === 'cfb' ? ([['passingTouchdowns', 'passing', 'Passing TDs'], ['rushingTouchdowns', 'rushing', 'Rushing TDs'], ['receivingTouchdowns', 'receiving', 'Receiving TDs'], ['sacks', 'defensive', 'Sacks']] as const).filter(([k, g]) => sum(k, played, g) > 0).map(([k, g, label]) => ({ label, value: String(sum(k, played, g)), sub: `in ${gp} games` })) : [])].slice(0, 6), lines: [`${meta.seasons.find((x) => x.year === season)?.label ?? season} season, ${gp} game${gp === 1 ? '' : 's'}${team ? `. ${team.short_name} is No. ${team.rank} in our power ratings.` : '.'}`] })} /></div>}
       {gp > 0 ? (
         <div className="cards" style={{ marginBottom: 16 }}>
           <div className="card"><div className="k">Games</div><div className="v">{gp}</div><div className="r">{played.filter((g) => g.starter).length} starts</div></div>

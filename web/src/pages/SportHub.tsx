@@ -31,10 +31,12 @@ export function SportHub() {
   // Leaders: this season once players have a few games, otherwise last season's.
   const leaders = useAsync(async () => {
     const src = meta.hoops ? 'mv_player_season' : sport === 'cfb' ? 'mv_cfb_season' : 'mv_diamond_season';
-    let rows = await restAll<any>(`${src}?sport_id=eq.${sport}&season_year=eq.${season}`);
+    // Football leaders are season totals, so players with only a few games can't be on the list: leave them out of the download.
+    const few = sport === 'cfb' ? '&games=gte.6&stat_group=in.(passing,rushing,receiving,defensive)' : '';
+    let rows = await restAll<any>(`${src}?sport_id=eq.${sport}&season_year=eq.${season}${few}`);
     let label = meta.seasons.find((x) => x.year === season)?.label ?? '';
     const maxGp = Math.max(0, ...rows.map((r) => N(r.gp ?? r.games ?? r.g_bat)));
-    if (maxGp < 5) { rows = await restAll<any>(`${src}?sport_id=eq.${sport}&season_year=eq.${season - 1}`); label = `last season`; }
+    if (maxGp < 5) { rows = await restAll<any>(`${src}?sport_id=eq.${sport}&season_year=eq.${season - 1}${few}`); label = `last season`; }
     return { rows, label };
   }, [sport, season]);
 

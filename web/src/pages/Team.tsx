@@ -6,6 +6,7 @@ import { Back, Loading, ErrorBox, FollowButton } from '../components/Shell';
 import { ProfileBars, WhyRanked, useProfiles } from '../components/TeamProfile';
 import { LineChart } from '../components/Charts';
 import { f1, sign, pct, predict, league, perGame, ovr } from '../model';
+import { ShareButton, type Card } from '../components/ShareCard';
 
 interface CfbLine { player_id: number; display_name: string; stat_group: string; games: number; totals: Record<string, number> }
 interface DiamondLine { player_id: number; display_name: string; g_bat: number; ab: number; r: number; h: number; rbi: number; bb: number; so: number; g_pit: number; ip: number; ha: number; er: number; bba: number; k: number; }
@@ -17,7 +18,7 @@ export function TeamPage() {
   const { sport, season, base, meta } = useCtx();
   const R = useRatings();
   const games = useAsync(() => restAll<Game>(`v_games?season_year=eq.${season}&sport_id=eq.${sport}&or=(home_team_id.eq.${id},away_team_id.eq.${id})&order=start_time.asc`), [id, sport, season]);
-  const players = useAsync(() => meta.hoops ? rest<PlayerLine[]>(`mv_player_season?team_id=eq.${id}&season_year=eq.${season}&order=pts.desc`) : Promise.resolve([] as PlayerLine[]), [id, season, meta.hoops]);
+  const players = useAsync(() => meta.hoops ? rest<PlayerLine[]>(`mv_player_season?team_id=eq.${id}&season_year=eq.${season}&order=pts.desc.nullslast`) : Promise.resolve([] as PlayerLine[]), [id, season, meta.hoops]);
   const cfb = useAsync(() => sport === 'cfb' ? rest<CfbLine[]>(`mv_cfb_season?team_id=eq.${id}&season_year=eq.${season}`) : Promise.resolve([] as CfbLine[]), [id, season, sport]);
   const moves = useAsync(() => meta.hoops ? rest<any[]>(`v_transfers?sport_id=eq.${sport}&season_year=eq.${season}&or=(to_team_id.eq.${id},from_team_id.eq.${id})&order=pts.desc.nullslast`) : Promise.resolve([] as any[]), [id, season, sport, meta.hoops]);
   const diamond = useAsync(() => !meta.hoops ? rest<DiamondLine[]>(`mv_diamond_season?team_id=eq.${id}&season_year=eq.${season}&order=h.desc.nullslast`) : Promise.resolve([] as DiamondLine[]), [id, season, meta.hoops]);
@@ -38,7 +39,8 @@ export function TeamPage() {
   const ink = onColor(color);
   const done = (games.data ?? []).filter((g) => g.completed && g.home_score != null);
   const wins = done.filter((g) => (g.home_team_id === id ? g.home_score! > g.away_score! : g.away_score! > g.home_score!)).length;
-  const upcoming = (games.data ?? []).filter((g) => !g.completed);
+  // Games that were never played stay unfinished in the feed forever; anything more than a day old is not "upcoming".
+  const upcoming = (games.data ?? []).filter((g) => !g.completed && new Date(g.start_time).getTime() > Date.now() - 36 * 3600e3);
   const nextGame = upcoming.find((g) => new Date(g.start_time).getTime() > Date.now() - 4 * 3600e3);
   let projW = wins;
   for (const g of upcoming) {
@@ -67,11 +69,13 @@ export function TeamPage() {
           </div>
           <div className="rankbig">#{me.rank}<small>of {R.data!.length} nationally</small>
             <div className="fovr" style={{ justifyContent: 'flex-end' }}>{(() => { const o = ovr(R.data!, me); return <><span><b>{o.ovr}</b>OVR</span><span><b>{o.off}</b>OFF</span><span><b>{o.def}</b>DEF</span></>; })()}</div>
-            <div style={{ textAlign: 'right', fontSize: 13, opacity: 0.85, marginTop: 4 }}>Overall, offense and defense out of 99. The best in the country is a 99.</div>
+            
           </div>
         </div>
       </section>
 
+      <p className="muted sm" style={{ margin: '-6px 0 12px' }}>OVR, OFF and DEF are overall, offense and defense out of 99. The best in the country at each is a 99.</p>
+      <div style={{ margin: '0 0 12px' }}><ShareButton label="Share this team card" card={(): Card => { const o = ovr(R.data!, me), pg = perGame(me, sport); return { kind: 'stat', file: me.short_name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), title: me.short_name, logo: me.logo_url, color, sub: `${wins}-${done.length - wins}, ${me.conference_short ?? 'Independent'}`, tiles: [{ label: 'Overall', value: String(o.ovr), sub: `No. ${me.rank} of ${R.data!.length}` }, { label: 'Offense', value: String(o.off), sub: `No. ${me.off_rank}` }, { label: 'Defense', value: String(o.def), sub: `No. ${me.def_rank}` }, { label: 'Scores', value: pg.off.toFixed(dp), sub: 'a game vs. average' }, { label: 'Allows', value: pg.def.toFixed(dp), sub: 'a game vs. average' }, { label: 'Edge', value: sign(pg.rating, dp), sub: 'vs. an average team' }], lines: ['Ratings run to 99. The best in the country at each is a 99, an average team is a 75.'] }; }} /></div>
       <div className="cards" style={{ marginBottom: 16 }}>
         <div className="card"><div className="k">Rating</div><div className="v" style={{ color: me.adj_em >= 0 ? 'var(--win)' : 'var(--hot)' }}>{sign(perGame(me, sport).rating, dp)}</div><div className="r">{meta.pointWord} per game vs. an average team</div></div>
         <div className="card"><div className="k">Offense</div><div className="v">{perGame(me, sport).off.toFixed(dp)}</div><div className="r">{meta.pointWord} per game · #{me.off_rank}</div></div>
@@ -80,6 +84,7 @@ export function TeamPage() {
         {upcoming.length >= 5 && <div className="card"><div className="k">Projected final record</div><div className="v">{Math.round(projW)}-{totalG - Math.round(projW)}</div><div className="r">{wins}-{done.length - wins} now · {upcoming.length} games left</div></div>}
       </div>
 
+      {sport === 'cfb' && <Link to={`${base}/team/${id}/lineup`} className="panel lu-link"><b>Who's out?</b><span className="muted sm">Tap any starter to sit him: see the next man up and what it costs.</span></Link>}
       {nextGame && (() => {
         const home = nextGame.home_team_id === id; const oppId = home ? nextGame.away_team_id : nextGame.home_team_id; const opp = byId.get(oppId);
         const pr = opp ? predict(me, opp, L, (nextGame.neutral_site ? 0 : home ? 1 : -1) as 1 | 0 | -1, sport) : null;

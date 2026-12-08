@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { ShareButton, type Card } from './ShareCard';
 import { useNavigate } from 'react-router-dom';
 import { restAll, type Game } from '../api';
 import { useAsync, useCtx, useRatings } from '../hooks';
@@ -31,6 +32,7 @@ export function Top25() {
   return (
     <>
       <p className="sub">The 25 teams that have earned it most: wins and losses, weighed by who they came against. {few && <><b>Early season:</b> with only a few games played, this will move a lot week to week. </>}For who is simply the best team, see Power ratings.</p>
+      <div style={{ margin: '0 0 12px' }}><ShareButton label="Share the top 10" card={(): Card => ({ kind: 'board', file: `${sport}-top-10`, title: `${meta.short} Top 10`, sub: 'Ranked by what each team has earned', rows: rows.slice(0, 10).map((t) => ({ name: `${t.rank}. ${t.r.short_name}`, logo: t.r.logo_url, value: `${t.w}-${t.l}`, frac: 1 - (t.rank - 1) / 14 })), note: location.host })} /></div>
       <div className="panel">
         <div className="tblwrap">
           <table className="tbl">

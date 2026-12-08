@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { NotFound } from '../pages/Legal';
 import { useCtx, useRatings, visibleColor, useFollows } from '../hooks';
 import { SPORTS, sportMeta } from '../sports';
 
@@ -12,6 +13,14 @@ export function Shell({ children }: { children: ReactNode }) {
   const nav = useNavigate();
   const [sheet, setSheet] = useState<null | 'sport' | 'search'>(null);
   useEffect(() => { window.scrollTo(0, 0); setSheet(null); }, [loc.pathname]);
+  // A made-up sport or season in the address is a page that doesn't exist, not men's basketball.
+  const pr = useParams();
+  const badAddress = !!pr.sport && (!SPORTS[pr.sport] || !/^20\d\d$/.test(pr.season ?? ''));
+  // The browser tab and shared links are named after the page's own heading.
+  useEffect(() => {
+    const set = () => { const h = document.querySelector('main h1')?.textContent?.trim(); document.title = h && loc.pathname !== '/' ? `${h} | Ratings Lab` : 'Ratings Lab: college sports ratings, odds and scores'; };
+    set(); const t = [setTimeout(set, 600), setTimeout(set, 2500)]; return () => t.forEach(clearTimeout);
+  }, [loc.pathname]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setSheet(null); };
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
@@ -89,7 +98,13 @@ export function Shell({ children }: { children: ReactNode }) {
         <Sheet onClose={() => setSheet(null)} title="Find a team"><TeamSearch autoFocus big /></Sheet>
       )}
 
-      <main>{children}</main>
+      <main>
+        {badAddress ? <NotFound /> : children}
+        <footer className="foot">
+          <nav aria-label="About this site"><Link to="/about">How the numbers work</Link><Link to="/record">Our record</Link><Link to="/terms">Terms</Link><Link to="/privacy">Privacy</Link></nav>
+          <p>Independent estimates for information and fun, not betting advice. Not affiliated with the NCAA, any conference or any school. Gambling problem? Call 1-800-GAMBLER.</p>
+        </footer>
+      </main>
 
       <nav className="tabs phone" aria-label="Main">
         <NavLink end to="/" className={onHome ? 'active' : ''}><Icon d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />Home</NavLink>

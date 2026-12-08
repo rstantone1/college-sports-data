@@ -7,6 +7,7 @@ import { FlowChart, ShotChart } from '../components/Charts';
 import { predict, league, pct } from '../model';
 import { LineCard } from '../components/Lines';
 import { Projections } from '../components/Projections';
+import { ShareButton, type Card } from '../components/ShareCard';
 
 interface Play { sequence: number; period: number; clock: string; team_id: number | null; play_type: string; description: string; scoring_play: boolean; score_value: number; home_score: number; away_score: number; x: number | null; y: number | null; }
 interface PLine { player_id: number; stat_group: string | null; team_id: number; starter: boolean; did_not_play: boolean; stats: Record<string, number>; players: { display_name: string } }
@@ -57,6 +58,8 @@ export function GamePage() {
   const pred = H && A ? predict(H, A, league(R.data!), game.neutral_site ? 0 : 1, sport) : null;
   const final = game.completed && game.home_score != null;
   const homeWon = final && game.home_score! > game.away_score!;
+  // Unplayed games arrive with 0-0; only show a score once there is one.
+  const started = final || ((game.home_score ?? 0) + (game.away_score ?? 0) > 0);
 
   const diamondSide = (teamId: number, name: string) => {
     const all = (box.data ?? []).filter((l) => l.team_id === teamId);
@@ -140,9 +143,42 @@ export function GamePage() {
     );
   };
 
+  // The picture for sharing: the pick and two players to watch before the game, the score and its best lines after.
+  const shareCard = async (): Promise<Card> => {
+    const season = game.season_year, nm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const lines: string[] = [];
+    const lead = (rows: { team_id: number; name: string; n: number; what: string }[], tid: number, k = 1) => rows.filter((r) => r.team_id === tid && r.n > 0).sort((a, b) => b.n - a.n).slice(0, k).map((r) => `${r.name}, ${r.what}`);
+    try {
+      if (final) {
+        const b = (box.data ?? []).filter((l) => !l.did_not_play);
+        const rows = meta.hoops ? b.map((l) => ({ team_id: l.team_id, name: l.players?.display_name, n: Number(l.stats.points) || 0, what: `${Number(l.stats.points) || 0} points` }))
+          : sport === 'cfb' ? b.filter((l) => ['passing', 'rushing', 'receiving'].includes(l.stat_group ?? '')).map((l) => { const y = Number(l.stats[`${l.stat_group}Yards`]) || 0; return { team_id: l.team_id, name: l.players?.display_name, n: l.stat_group === 'passing' ? y * 0.5 : y, what: `${y} ${l.stat_group} yards` }; })
+          : b.filter((l) => l.stat_group === 'batting').map((l) => ({ team_id: l.team_id, name: l.players?.display_name, n: (Number(l.stats.hits) || 0) + (Number(l.stats.rbi) || 0), what: `${Number(l.stats.hits) || 0} hits, ${Number(l.stats.rbi) || 0} RBI` }));
+        for (const [tid, tn] of [[game.away_team_id, game.away_name], [game.home_team_id, game.home_name]] as const) { const l = lead(rows, tid); if (l.length) lines.push(`${tn}: ${l.join('; ')}`); }
+      } else if (meta.hoops) {
+        const r = await rest<{ team_id: number; display_name: string; gp: number; pts: number }[]>(`mv_player_season?team_id=in.(${game.home_team_id},${game.away_team_id})&season_year=eq.${season}&select=team_id,display_name,gp,pts&gp=gte.3`);
+        const rows = r.map((x) => ({ team_id: x.team_id, name: x.display_name, n: x.pts / x.gp, what: `${(x.pts / x.gp).toFixed(1)} points a game` }));
+        for (const [tid, tn] of [[game.away_team_id, game.away_name], [game.home_team_id, game.home_name]] as const) { const l = lead(rows, tid); if (l.length) lines.push(`Watch for ${tn}: ${l[0]}`); }
+      } else if (sport === 'cfb') {
+        const r = await rest<{ team_id: number; display_name: string; stat_group: string; totals: Record<string, number> }[]>(`mv_cfb_season?team_id=in.(${game.home_team_id},${game.away_team_id})&season_year=eq.${season}&stat_group=in.(passing,rushing,receiving)&select=team_id,display_name,stat_group,totals`);
+        const rows = r.map((x) => { const y = Number(x.totals[`${x.stat_group}Yards`]) || 0; return { team_id: x.team_id, name: x.display_name, n: x.stat_group === 'passing' ? y * 0.5 : y, what: `${y.toLocaleString()} ${x.stat_group} yards` }; });
+        for (const [tid, tn] of [[game.away_team_id, game.away_name], [game.home_team_id, game.home_name]] as const) { const l = lead(rows, tid); if (l.length) lines.push(`Watch for ${tn}: ${l[0]}`); }
+      }
+    } catch { /* the card still works without player lines */ }
+    const when = `${fmtDate(game.start_time, { weekday: 'long', month: 'long', day: 'numeric' })}${game.neutral_site ? '' : ` at ${game.home_name}`}`;
+    const rk = (r?: { rank: number }) => (r ? `No. ${r.rank} in our ratings` : undefined);
+    const sides: Card['sides'] = final
+      ? [{ name: game.away_name, logo: game.away_logo, color: ac, big: String(game.away_score), small: rk(A) }, { name: game.home_name, logo: game.home_logo, color: hc, big: String(game.home_score), small: rk(H) }]
+      : [{ name: game.away_name, logo: game.away_logo, color: ac, big: pred ? pct(1 - pred.aWin) : '', small: pred ? 'chance to win' : rk(A) }, { name: game.home_name, logo: game.home_logo, color: hc, big: pred ? pct(pred.aWin) : '', small: pred ? 'chance to win' : rk(H) }];
+    const fav = pred ? (pred.aWin >= 0.5 ? game.home_name : game.away_name) : null, by = pred ? Math.abs(pred.margin) : 0;
+    const title = final ? `${homeWon ? game.home_name : game.away_name} wins${pred && (pred.aWin >= 0.5) !== homeWon ? ' the upset' : ''}` : fav ? `Our pick: ${fav} by ${meta.hoops || sport === 'cfb' ? Math.max(1, Math.round(by)) : by.toFixed(1)}` : `${game.away_name} at ${game.home_name}`;
+    return { kind: 'versus', file: `${nm(game.away_name)}-${nm(game.home_name)}`, title, sub: final ? `Final, ${when}` : when, sides, lines };
+  };
+
   return (
     <>
       <Back />
+      <div style={{ margin: '0 0 12px' }}><ShareButton label={final ? 'Share the result' : 'Share this matchup'} card={shareCard} /></div>
       <div className="panel" style={{ marginBottom: 16 }}>
         <div className="muted sm" style={{ marginBottom: 8 }}>
           {fmtDate(game.start_time, { weekday: 'long', month: 'long', day: 'numeric' })} · {fmtTime(game.start_time)}
@@ -150,17 +186,18 @@ export function GamePage() {
           {game.attendance ? ` · ${game.attendance.toLocaleString()} fans` : ''}
           {game.notes ? ` · ${game.notes}` : ''}
         </div>
-        <div className="score" style={{ flexWrap: 'wrap' }}>
-          <Link to={`${base}/team/${game.away_team_id}`} style={{ textAlign: 'center', opacity: final && homeWon ? .55 : 1 }}>
-            {game.away_logo && <img src={game.away_logo} alt="" width={56} height={56} style={{ objectFit: 'contain', display: 'block', margin: '0 auto' }} />}
-            <div style={{ fontSize: 22 }}>{game.away_name}{A && <span className="muted" style={{ fontSize: 16 }}> #{A.rank}</span>}</div>
+        <div className="gh">
+          <Link to={`${base}/team/${game.away_team_id}`} className="gh-team" style={{ opacity: final && homeWon ? .6 : 1 }}>
+            {game.away_logo && <img src={game.away_logo} alt="" width={64} height={64} />}
+            <b>{game.away_name}</b>{A && <span className="muted">No. {A.rank}</span>}
           </Link>
-          <div className="s" style={{ color: ac }}>{game.away_score ?? '–'}</div>
-          <div className="muted" style={{ fontSize: 22 }}>{final ? 'Final' : game.neutral_site ? 'vs' : '@'}</div>
-          <div className="s" style={{ color: hc }}>{game.home_score ?? '–'}</div>
-          <Link to={`${base}/team/${game.home_team_id}`} style={{ textAlign: 'center', opacity: final && !homeWon ? .55 : 1 }}>
-            {game.home_logo && <img src={game.home_logo} alt="" width={56} height={56} style={{ objectFit: 'contain', display: 'block', margin: '0 auto' }} />}
-            <div style={{ fontSize: 22 }}>{game.home_name}{H && <span className="muted" style={{ fontSize: 16 }}> #{H.rank}</span>}</div>
+          <div className="gh-mid">
+            {started ? <div className="gh-score"><span style={{ opacity: final && homeWon ? .6 : 1 }}>{game.away_score}</span><i>-</i><span style={{ opacity: final && !homeWon ? .6 : 1 }}>{game.home_score}</span></div> : <div className="gh-at">{game.neutral_site ? 'vs' : 'at'}</div>}
+            <div className="muted sm">{final ? 'Final' : started ? 'In progress' : fmtTime(game.start_time)}</div>
+          </div>
+          <Link to={`${base}/team/${game.home_team_id}`} className="gh-team" style={{ opacity: final && !homeWon ? .6 : 1 }}>
+            {game.home_logo && <img src={game.home_logo} alt="" width={64} height={64} />}
+            <b>{game.home_name}</b>{H && <span className="muted">No. {H.rank}</span>}
           </Link>
         </div>
         {pred && (
