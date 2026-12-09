@@ -23,11 +23,11 @@ src/cli.ts                    commands
 
 | id   | sport              | scoring unit | status |
 |------|--------------------|--------------|--------|
-| mbb  | Men's basketball   | possession   | live: 2026-27 ingesting; 2025-26 backfilled for validation |
-| wbb  | Women's basketball | possession   | live: 2026-27 ingesting; 2025-26 backfilled for validation |
-| cfb  | Football           | drive        | adapter written, not yet run |
-| bsb  | Baseball           | inning       | adapter written; season starts Feb |
-| sb   | Softball           | inning       | adapter written; season starts Feb |
+| mbb  | Men's basketball   | possession   | live; box scores back to 2012, play-by-play to 2014 |
+| wbb  | Women's basketball | possession   | live; box scores back to 2012, play-by-play to 2014 |
+| cfb  | Football           | drive        | live; box scores back to 2012, play-by-play to 2014 |
+| bsb  | Baseball           | inning       | live from NCAA.com; scores back to 2016; season starts Feb |
+| sb   | Softball           | inning       | live from NCAA.com; scores back to 2016; season starts Feb |
 | msoc | Men's soccer       | minute       | adapter written; box scores thin on ESPN |
 | wsoc | Women's soccer     | minute       | adapter written; box scores thin on ESPN |
 
